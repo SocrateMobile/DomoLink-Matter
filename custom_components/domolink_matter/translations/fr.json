@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "DomoLink Matter — Connexion au Matter Server",
+        "description": "Connecte le superviseur DomoLink Matter à votre serveur Matter Home Assistant (détecté automatiquement : `{detected_url}`). Aucune entité existante n'est dupliquée.",
+        "data": {
+          "ws_url": "URL WebSocket Matter Server"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossible de joindre le Matter Server à cette adresse WebSocket."
+    },
+    "abort": {
+      "already_configured": "Ce serveur Matter est déjà configuré dans DomoLink Matter."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options DomoLink Matter",
+        "data": {
+          "show_sidebar_panel": "Afficher le panneau dans la barre latérale",
+          "scan_interval": "Intervalle de rafraîchissement (secondes)"
+        }
+      }
+    }
+  }
+}

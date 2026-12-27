@@ -1,0 +1,14 @@
+{
+  "domain": "domolink_matter",
+  "name": "DomoLink Matter",
+  "codeowners": ["@SocrateMobile"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http"],
+  "after_dependencies": ["matter"],
+  "documentation": "https://github.com/SocrateMobile/DomoLink-Matter",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/SocrateMobile/DomoLink-Matter/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

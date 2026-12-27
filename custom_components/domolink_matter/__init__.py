@@ -1,0 +1,288 @@
+"""DomoLink Matter integration setup, sidebar panel, and WebSocket API."""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import frontend, websocket_api
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+
+from .const import (
+    DOMAIN,
+    FRONTEND_URL_PATH,
+    PANEL_ICON,
+    PANEL_MODULE_URL,
+    PANEL_NAME,
+    PANEL_TITLE,
+    PANEL_URL_PATH,
+    PLATFORMS,
+    VERSION,
+    WS_GET_DASHBOARD,
+    WS_GET_DIAGNOSTIC,
+    WS_IDENTIFY_NODE,
+    WS_INTERVIEW_NODE,
+    WS_PING_NODE,
+    WS_REFRESH,
+    WS_REMOVE_NODE,
+)
+from .coordinator import DomoLinkMatterCoordinator
+from .matter_client import MatterClientError
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _get_coordinator(hass: HomeAssistant, entry_id: str | None = None) -> DomoLinkMatterCoordinator | None:
+    domain_data = hass.data.get(DOMAIN) or {}
+    if entry_id and isinstance(domain_data.get(entry_id), DomoLinkMatterCoordinator):
+        return domain_data[entry_id]
+    for val in domain_data.values():
+        if isinstance(val, DomoLinkMatterCoordinator):
+            return val
+    return None
+
+
+async def _async_register_frontend(hass: HomeAssistant, show_panel: bool) -> None:
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    frontend_panels = hass.data.get("frontend_panels", {})
+
+    if show_panel:
+        if not domain_data.get("static_registered"):
+            frontend_dir = Path(__file__).parent / "frontend"
+            await hass.http.async_register_static_paths(
+                [StaticPathConfig(FRONTEND_URL_PATH, str(frontend_dir), cache_headers=False)]
+            )
+            domain_data["static_registered"] = True
+
+        if not domain_data.get("panel_registered") and PANEL_URL_PATH not in frontend_panels:
+            frontend.async_register_built_in_panel(
+                hass,
+                component_name="custom",
+                sidebar_title=PANEL_TITLE,
+                sidebar_icon=PANEL_ICON,
+                frontend_url_path=PANEL_URL_PATH,
+                config={
+                    "_panel_custom": {
+                        "name": PANEL_NAME,
+                        "module_url": PANEL_MODULE_URL,
+                        "embed_iframe": False,
+                        "trust_external": False,
+                    }
+                },
+                require_admin=False,
+            )
+        domain_data["panel_registered"] = True
+    else:
+        if domain_data.get("panel_registered") or PANEL_URL_PATH in frontend_panels:
+            try:
+                frontend.async_remove_panel(hass, PANEL_URL_PATH)
+            except KeyError:
+                pass
+        domain_data["panel_registered"] = False
+
+
+def _register_ws_commands(hass: HomeAssistant) -> None:
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    if domain_data.get("ws_registered"):
+        return
+
+    @websocket_api.websocket_command(
+        {vol.Required("type"): WS_GET_DASHBOARD, vol.Optional("entry_id"): str}
+    )
+    @websocket_api.async_response
+    async def ws_get_dashboard(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_coordinator(hass, msg.get("entry_id"))
+        if coord is None or coord.data is None:
+            connection.send_error(msg["id"], "not_found", "DomoLink Matter not ready")
+            return
+        payload = coord.data.to_dashboard_dict()
+        payload["version"] = VERSION
+        payload["entry_id"] = coord.entry.entry_id
+        connection.send_result(msg["id"], payload)
+
+    @websocket_api.websocket_command(
+        {vol.Required("type"): WS_REFRESH, vol.Optional("entry_id"): str}
+    )
+    @websocket_api.require_admin
+    @websocket_api.async_response
+    async def ws_refresh(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_coordinator(hass, msg.get("entry_id"))
+        if coord is None:
+            connection.send_error(msg["id"], "not_found", "No configured DomoLink Matter entry")
+            return
+        await coord.async_request_refresh()
+        connection.send_result(msg["id"], {"ok": True})
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): WS_IDENTIFY_NODE,
+            vol.Optional("entry_id"): str,
+            vol.Required("node_id"): vol.Coerce(int),
+            vol.Optional("endpoint_id", default=1): vol.Coerce(int),
+        }
+    )
+    @websocket_api.require_admin
+    @websocket_api.async_response
+    async def ws_identify_node(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_coordinator(hass, msg.get("entry_id"))
+        if coord is None:
+            connection.send_error(msg["id"], "not_found", "No configured DomoLink Matter entry")
+            return
+        try:
+            await coord.client.async_identify_node(int(msg["node_id"]), int(msg.get("endpoint_id", 1)))
+        except MatterClientError as err:
+            connection.send_error(msg["id"], "matter_error", str(err))
+            return
+        connection.send_result(msg["id"], {"ok": True})
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): WS_INTERVIEW_NODE,
+            vol.Optional("entry_id"): str,
+            vol.Required("node_id"): vol.Coerce(int),
+        }
+    )
+    @websocket_api.require_admin
+    @websocket_api.async_response
+    async def ws_interview_node(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_coordinator(hass, msg.get("entry_id"))
+        if coord is None:
+            connection.send_error(msg["id"], "not_found", "No configured DomoLink Matter entry")
+            return
+        try:
+            await coord.client.async_interview_node(int(msg["node_id"]))
+            await coord.async_request_refresh()
+        except MatterClientError as err:
+            connection.send_error(msg["id"], "matter_error", str(err))
+            return
+        connection.send_result(msg["id"], {"ok": True})
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): WS_PING_NODE,
+            vol.Optional("entry_id"): str,
+            vol.Required("node_id"): vol.Coerce(int),
+        }
+    )
+    @websocket_api.require_admin
+    @websocket_api.async_response
+    async def ws_ping_node(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_coordinator(hass, msg.get("entry_id"))
+        if coord is None:
+            connection.send_error(msg["id"], "not_found", "No configured DomoLink Matter entry")
+            return
+        try:
+            res = await coord.client.async_ping_node(int(msg["node_id"]))
+        except MatterClientError as err:
+            connection.send_error(msg["id"], "matter_error", str(err))
+            return
+        connection.send_result(msg["id"], {"ok": True, "result": res})
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): WS_REMOVE_NODE,
+            vol.Optional("entry_id"): str,
+            vol.Required("node_id"): vol.Coerce(int),
+        }
+    )
+    @websocket_api.require_admin
+    @websocket_api.async_response
+    async def ws_remove_node(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_coordinator(hass, msg.get("entry_id"))
+        if coord is None:
+            connection.send_error(msg["id"], "not_found", "No configured DomoLink Matter entry")
+            return
+        try:
+            await coord.client.async_remove_node(int(msg["node_id"]))
+            await coord.async_request_refresh()
+        except MatterClientError as err:
+            connection.send_error(msg["id"], "matter_error", str(err))
+            return
+        connection.send_result(msg["id"], {"ok": True})
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): WS_GET_DIAGNOSTIC,
+            vol.Optional("entry_id"): str,
+            vol.Required("node_id"): vol.Coerce(int),
+        }
+    )
+    @websocket_api.async_response
+    async def ws_get_diagnostic(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_coordinator(hass, msg.get("entry_id"))
+        if coord is None:
+            connection.send_error(msg["id"], "not_found", "No configured DomoLink Matter entry")
+            return
+        diag = coord.get_sanitized_diagnostic(int(msg["node_id"]))
+        if diag is None:
+            connection.send_error(msg["id"], "not_found", f"Node {msg['node_id']} not found")
+            return
+        connection.send_result(msg["id"], {"ok": True, "diagnostic": diag})
+
+    for cmd in (
+        ws_get_dashboard,
+        ws_refresh,
+        ws_identify_node,
+        ws_interview_node,
+        ws_ping_node,
+        ws_remove_node,
+        ws_get_diagnostic,
+    ):
+        websocket_api.async_register_command(hass, cmd)
+    domain_data["ws_registered"] = True
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    hass.data.setdefault(DOMAIN, {})
+    coordinator = DomoLinkMatterCoordinator(hass, entry)
+    await coordinator.async_config_entry_first_refresh()
+
+    hass.data[DOMAIN][entry.entry_id] = coordinator
+    await _async_register_frontend(hass, show_panel=coordinator.show_sidebar_panel)
+    _register_ws_commands(hass)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    return unload_ok
