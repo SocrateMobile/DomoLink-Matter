@@ -2,27 +2,32 @@
   "config": {
     "step": {
       "user": {
-        "title": "DomoLink Matter — Connexion au Matter Server",
-        "description": "Connecte le superviseur DomoLink Matter à votre serveur Matter Home Assistant (détecté automatiquement : `{detected_url}`). Aucune entité existante n'est dupliquée.",
+        "title": "DomoLink Matter — Matter Server Connection",
+        "description": "Direct 100% local connection to Home Assistant's Matter Server (detected URL: {detected_url}).",
         "data": {
-          "ws_url": "URL WebSocket Matter Server"
+          "ws_url": "Matter Server WebSocket URL"
         }
       }
     },
     "error": {
-      "cannot_connect": "Impossible de joindre le Matter Server à cette adresse WebSocket."
+      "cannot_connect": "Cannot connect to the Matter Server at this WebSocket URL."
     },
     "abort": {
-      "already_configured": "Ce serveur Matter est déjà configuré dans DomoLink Matter."
+      "already_configured": "This Matter Server is already supervised by DomoLink Matter."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Options DomoLink Matter",
+        "title": "DomoLink Matter Options",
         "data": {
-          "show_sidebar_panel": "Afficher le panneau dans la barre latérale",
-          "scan_interval": "Intervalle de rafraîchissement (secondes)"
+          "show_sidebar_panel": "Show DomoLink Matter sidebar panel",
+          "scan_interval": "Refresh interval (seconds)",
+          "otbr_url": "OpenThread Border Router REST URL (auto-detected if empty)",
+          "notify_service": "HA notify service (e.g. notify.mobile_app_iphone)",
+          "notify_offline": "Alert when a device goes offline",
+          "notify_battery": "Alert on critical battery (≤ 15%)",
+          "notify_reboots": "Alert on reboot spikes"
         }
       }
     }

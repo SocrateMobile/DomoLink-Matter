@@ -1,4 +1,4 @@
-"""Lightweight async WebSocket client for python-matter-server."""
+"""Lightweight async WebSocket client for python-matter-server (v2.0)."""
 from __future__ import annotations
 
 import asyncio
@@ -34,19 +34,16 @@ class MatterServerClient:
                 timeout=aiohttp.ClientTimeout(total=timeout),
                 heartbeat=20.0,
             ) as ws:
-                # 1. ServerInfo hello message
                 first = await asyncio.wait_for(ws.receive(), timeout=timeout)
                 if first.type != aiohttp.WSMsgType.TEXT:
                     raise MatterClientError(f"Unexpected Matter Server hello: {first.type}")
                 server_info = json.loads(first.data)
 
-                # 2. Send command
                 payload: dict[str, Any] = {"message_id": msg_id, "command": command}
                 if args:
                     payload["args"] = args
                 await ws.send_json(payload)
 
-                # 3. Wait for matching response
                 while True:
                     reply = await asyncio.wait_for(ws.receive(), timeout=timeout)
                     if reply.type == aiohttp.WSMsgType.TEXT:
@@ -76,8 +73,8 @@ class MatterServerClient:
     async def async_ping_node(self, node_id: int, attempts: int = 1) -> Any:
         _, res = await self._call(
             "ping_node",
-            {"node_id": int(node_id), "attempts": int(attempts)},
-            timeout=20.0,
+            {"node_id": int(node_id), "attempts": max(1, min(10, int(attempts)))},
+            timeout=25.0,
         )
         return res
 
@@ -99,3 +96,69 @@ class MatterServerClient:
             },
             timeout=15.0,
         )
+
+    async def async_set_on_off(
+        self, node_id: int, endpoint_id: int = 1, action: str = "Toggle"
+    ) -> None:
+        """Send Matter OnOff cluster (6) command directly (On / Off / Toggle)."""
+        cmd = action if action in ("On", "Off", "Toggle") else "Toggle"
+        await self._call(
+            "device_command",
+            {
+                "node_id": int(node_id),
+                "endpoint_id": int(endpoint_id),
+                "cluster_id": 6,
+                "command_name": cmd,
+                "payload": {},
+            },
+            timeout=15.0,
+        )
+
+    async def async_open_commissioning_window(
+        self, node_id: int, timeout_s: int = 300
+    ) -> dict[str, Any]:
+        """Open a Multi-Admin commissioning window and return manual/QR pairing codes."""
+        _, res = await self._call(
+            "open_commissioning_window",
+            {
+                "node_id": int(node_id),
+                "timeout": max(180, min(900, int(timeout_s))),
+            },
+            timeout=20.0,
+        )
+        return res if isinstance(res, dict) else {"raw": res}
+
+    async def async_remove_fabric(self, node_id: int, fabric_index: int) -> None:
+        """Remove a specific Matter fabric index from a node (Cluster 0/62 RemoveFabric)."""
+        await self._call(
+            "device_command",
+            {
+                "node_id": int(node_id),
+                "endpoint_id": 0,
+                "cluster_id": 62,
+                "command_name": "RemoveFabric",
+                "payload": {"fabricIndex": int(fabric_index)},
+            },
+            timeout=15.0,
+        )
+
+    async def async_check_node_update(self, node_id: int) -> dict[str, Any] | None:
+        """Check if an OTA firmware update is available for a Matter node."""
+        _, res = await self._call(
+            "check_node_update",
+            {"node_id": int(node_id)},
+            timeout=20.0,
+        )
+        return res if isinstance(res, dict) else None
+
+    async def async_update_node(self, node_id: int, software_version: int | str) -> Any:
+        """Trigger a Matter OTA firmware update on a node."""
+        _, res = await self._call(
+            "update_node",
+            {
+                "node_id": int(node_id),
+                "software_version": software_version,
+            },
+            timeout=30.0,
+        )
+        return res

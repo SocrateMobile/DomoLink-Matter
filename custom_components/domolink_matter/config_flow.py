@@ -1,4 +1,4 @@
-"""ConfigFlow & OptionsFlow for DomoLink Matter (auto-detects HA Matter Server URL)."""
+"""ConfigFlow & OptionsFlow for DomoLink Matter v2.0."""
 from __future__ import annotations
 
 from typing import Any
@@ -14,10 +14,17 @@ try:
 except ImportError:
     ConfigFlowResult = Any  # type: ignore[misc,assignment]
 
+from .border_routers import detect_ha_otbr_url
 from .const import (
+    CONF_NOTIFY_BATTERY,
+    CONF_NOTIFY_OFFLINE,
+    CONF_NOTIFY_REBOOTS,
+    CONF_NOTIFY_SERVICE,
+    CONF_OTBR_URL,
     CONF_SCAN_INTERVAL,
     CONF_SHOW_SIDEBAR_PANEL,
     CONF_WS_URL,
+    DEFAULT_OTBR_URL,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SHOW_SIDEBAR_PANEL,
     DEFAULT_WS_URL,
@@ -86,7 +93,7 @@ class DomoLinkMatterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class DomoLinkMatterOptionsFlow(config_entries.OptionsFlow):
-    """Options flow for DomoLink Matter."""
+    """Options flow for DomoLink Matter v2.0."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -95,6 +102,7 @@ class DomoLinkMatterOptionsFlow(config_entries.OptionsFlow):
             return self.async_create_entry(title="", data=user_input)
 
         opts = self.config_entry.options or {}
+        detected_otbr = detect_ha_otbr_url(self.hass) or DEFAULT_OTBR_URL
         schema = vol.Schema(
             {
                 vol.Optional(
@@ -105,6 +113,26 @@ class DomoLinkMatterOptionsFlow(config_entries.OptionsFlow):
                     CONF_SCAN_INTERVAL,
                     default=int(opts.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)),
                 ): vol.All(vol.Coerce(int), vol.Range(min=15, max=600)),
+                vol.Optional(
+                    CONF_OTBR_URL,
+                    default=str(opts.get(CONF_OTBR_URL, detected_otbr) or ""),
+                ): str,
+                vol.Optional(
+                    CONF_NOTIFY_SERVICE,
+                    default=str(opts.get(CONF_NOTIFY_SERVICE, "") or ""),
+                ): str,
+                vol.Optional(
+                    CONF_NOTIFY_OFFLINE,
+                    default=bool(opts.get(CONF_NOTIFY_OFFLINE, True)),
+                ): bool,
+                vol.Optional(
+                    CONF_NOTIFY_BATTERY,
+                    default=bool(opts.get(CONF_NOTIFY_BATTERY, True)),
+                ): bool,
+                vol.Optional(
+                    CONF_NOTIFY_REBOOTS,
+                    default=bool(opts.get(CONF_NOTIFY_REBOOTS, True)),
+                ): bool,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

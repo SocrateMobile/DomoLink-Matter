@@ -33,6 +33,9 @@ for mod_name in (
     "homeassistant.helpers.aiohttp_client",
     "homeassistant.helpers.device_registry",
     "homeassistant.helpers.area_registry",
+    "homeassistant.helpers.entity_registry",
+    "homeassistant.helpers.label_registry",
+    "homeassistant.helpers.storage",
     "homeassistant.helpers.entity_platform",
     "homeassistant.helpers.update_coordinator",
 ):
@@ -40,14 +43,21 @@ for mod_name in (
 
 sys.modules["homeassistant.components.http"].StaticPathConfig = MagicMock
 sys.modules["homeassistant.config_entries"].ConfigEntry = MagicMock
-sys.modules["homeassistant.config_entries"].ConfigFlow = type("ConfigFlow", (), {"__init_subclass__": classmethod(lambda cls, **kw: None)})
+sys.modules["homeassistant.config_entries"].ConfigFlow = type(
+    "ConfigFlow", (), {"__init_subclass__": classmethod(lambda cls, **kw: None)}
+)
 sys.modules["homeassistant.config_entries"].OptionsFlow = type("OptionsFlow", (), {})
 sys.modules["homeassistant.core"].HomeAssistant = MagicMock
 sys.modules["homeassistant.core"].callback = lambda fn: fn
 sys.modules["homeassistant.const"].EntityCategory = MagicMock()
 sys.modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = MagicMock()
 sys.modules["homeassistant.helpers.device_registry"].DeviceInfo = dict
+sys.modules["homeassistant.helpers.storage"].Store = None
 sys.modules["homeassistant.helpers.entity_platform"].AddEntitiesCallback = MagicMock
-sys.modules["homeassistant.helpers.update_coordinator"].DataUpdateCoordinator = type("DataUpdateCoordinator", (), {"__class_getitem__": classmethod(lambda cls, item: cls)})
-sys.modules["homeassistant.helpers.update_coordinator"].CoordinatorEntity = type("CoordinatorEntity", (), {"__class_getitem__": classmethod(lambda cls, item: cls)})
+sys.modules["homeassistant.helpers.update_coordinator"].DataUpdateCoordinator = type(
+    "DataUpdateCoordinator", (), {"__class_getitem__": classmethod(lambda cls, item: cls)}
+)
+sys.modules["homeassistant.helpers.update_coordinator"].CoordinatorEntity = type(
+    "CoordinatorEntity", (), {"__class_getitem__": classmethod(lambda cls, item: cls)}
+)
 sys.modules["homeassistant.helpers.update_coordinator"].UpdateFailed = Exception

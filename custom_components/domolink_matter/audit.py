@@ -1,4 +1,4 @@
-"""Automated Matter & Thread network health audit engine."""
+"""Automated Matter & Thread network health audit engine (v2.0)."""
 from __future__ import annotations
 
 from .models import MatterAuditIssue, MatterNodeSummary
@@ -7,7 +7,7 @@ from .models import MatterAuditIssue, MatterNodeSummary
 def run_matter_health_audit(
     nodes: list[MatterNodeSummary],
 ) -> tuple[int, list[MatterAuditIssue]]:
-    """Analyze Matter/Thread nodes for ghost duplicates, RF weakness, fabric overload, and battery faults."""
+    """Analyze Matter/Thread/Wi-Fi nodes for ghost duplicates, RF weakness, fabric overload, reboots, OTA, and battery."""
     issues: list[MatterAuditIssue] = []
     score = 100
 
@@ -108,7 +108,7 @@ def run_matter_health_audit(
                         f"{n.name} maintient {n.commissioned_fabrics} contrôleurs simultanés sur batterie "
                         "(fenêtre d'éveil ICD très courte), ce qui provoque des décrochages fréquents."
                     ),
-                    recommendation="Supprimez les fabrics inutilisés ou faites un reset usine + ré-appairage propre.",
+                    recommendation="Supprimez les fabrics inutilisés (via Détails → Multi-Admin) ou faites un reset usine.",
                     node_id=n.node_id,
                     node_name=n.name,
                 )
@@ -142,7 +142,25 @@ def run_matter_health_audit(
                 )
                 score -= 10 if sev == "critical" else 5
 
-        # 5. Repeated power-on reboots on battery devices (loose battery contact)
+        # 5. Weak Wi-Fi RF signal
+        if n.wifi_rssi_dbm is not None and n.wifi_rssi_dbm <= -78:
+            sev = "critical" if n.wifi_rssi_dbm <= -85 else "warning"
+            if node_severity == "ok":
+                node_severity = sev
+            issues.append(
+                MatterAuditIssue(
+                    severity=sev,  # type: ignore[arg-type]
+                    code="weak_wifi_signal",
+                    title=f"Signal Wi-Fi faible sur #{n.node_id} ({n.wifi_rssi_dbm} dBm)",
+                    detail=f"{n.name} ({n.model}) capte un signal Wi-Fi faible ({n.wifi_rssi_dbm} dBm).",
+                    recommendation="Rapprochez un point d'accès / répéteur Wi-Fi 2,4 GHz.",
+                    node_id=n.node_id,
+                    node_name=n.name,
+                )
+            )
+            score -= 6 if sev == "critical" else 3
+
+        # 6. Repeated power-on reboots on battery devices (loose battery contact)
         if (
             n.is_battery_powered
             and n.reboot_count is not None
@@ -167,7 +185,32 @@ def run_matter_health_audit(
             )
             score -= 5
 
-        # 6. Low battery
+        # 7. Repeated Watchdog reboots on mains-powered devices (e.g. Shelly / Wi-Fi firmware crash)
+        if (
+            not n.is_battery_powered
+            and n.reboot_count is not None
+            and n.reboot_count >= 15
+            and n.boot_reason_code in (4, 5)
+        ):
+            if node_severity == "ok":
+                node_severity = "warning"
+            issues.append(
+                MatterAuditIssue(
+                    severity="warning",
+                    code="mains_watchdog_reboots",
+                    title=f"Redémarrages Watchdog fréquents sur #{n.node_id} ({n.reboot_count} reboots)",
+                    detail=(
+                        f"{n.name} ({n.model}) cumule {n.reboot_count} redémarrages avec pour dernière cause "
+                        f"« {n.boot_reason} »."
+                    ),
+                    recommendation="Vérifiez si une mise à jour firmware OTA est disponible ou contrôlez la stabilité Wi-Fi / alimentation.",
+                    node_id=n.node_id,
+                    node_name=n.name,
+                )
+            )
+            score -= 4
+
+        # 8. Low battery
         if n.battery_pct is not None and n.battery_pct <= 20:
             sev = "critical" if n.battery_pct <= 10 else "warning"
             if node_severity == "ok":
@@ -184,6 +227,20 @@ def run_matter_health_audit(
                 )
             )
             score -= 8 if sev == "critical" else 4
+
+        # 9. OTA Update available
+        if n.ota_update_available:
+            issues.append(
+                MatterAuditIssue(
+                    severity="info",
+                    code="ota_update_available",
+                    title=f"Mise à jour firmware disponible sur #{n.node_id}",
+                    detail=f"{n.name} ({n.software_version or '?'}) peut être mis à jour vers {n.ota_target_version or 'nouvelle version'}.",
+                    recommendation="Ouvrez la fiche Détails de l'appareil pour lancer la mise à jour OTA.",
+                    node_id=n.node_id,
+                    node_name=n.name,
+                )
+            )
 
         n.health_status = node_severity  # type: ignore[assignment]
 
