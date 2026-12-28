@@ -36,6 +36,8 @@ from .const import (
     WS_REMOVE_NODE,
     WS_SET_NODE_ON_OFF,
     WS_SET_PRODUCT_IMAGE,
+    WS_START_OTA_KEEP_ALIVE,
+    WS_STOP_OTA_KEEP_ALIVE,
     WS_UPDATE_OTA,
 )
 from .coordinator import DomoLinkMatterCoordinator
@@ -452,6 +454,53 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
 
     @websocket_api.websocket_command(
         {
+            vol.Required("type"): WS_START_OTA_KEEP_ALIVE,
+            vol.Optional("entry_id"): str,
+            vol.Required("node_id"): vol.Coerce(int),
+        }
+    )
+    @websocket_api.require_admin
+    @websocket_api.async_response
+    async def ws_start_ota_keep_alive(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_coordinator(hass, msg.get("entry_id"))
+        if coord is None:
+            connection.send_error(msg["id"], "not_found", "No configured DomoLink Matter entry")
+            return
+        try:
+            res = await coord.async_start_ota_with_keep_alive(int(msg["node_id"]))
+        except MatterClientError as err:
+            connection.send_error(msg["id"], "matter_error", str(err))
+            return
+        connection.send_result(msg["id"], res)
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): WS_STOP_OTA_KEEP_ALIVE,
+            vol.Optional("entry_id"): str,
+            vol.Required("node_id"): vol.Coerce(int),
+        }
+    )
+    @websocket_api.require_admin
+    @websocket_api.async_response
+    async def ws_stop_ota_keep_alive(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_coordinator(hass, msg.get("entry_id"))
+        if coord is None:
+            connection.send_error(msg["id"], "not_found", "No configured DomoLink Matter entry")
+            return
+        coord.async_stop_ota_keep_alive(int(msg["node_id"]))
+        await coord.async_request_refresh()
+        connection.send_result(msg["id"], {"ok": True})
+
+    @websocket_api.websocket_command(
+        {
             vol.Required("type"): WS_SET_PRODUCT_IMAGE,
             vol.Optional("entry_id"): str,
             vol.Required("key"): str,
@@ -514,6 +563,8 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
         ws_remove_fabric,
         ws_check_ota,
         ws_update_ota,
+        ws_start_ota_keep_alive,
+        ws_stop_ota_keep_alive,
         ws_set_product_image,
         ws_get_diagnostic,
     ):
@@ -541,5 +592,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        coord = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        if isinstance(coord, DomoLinkMatterCoordinator):
+            coord.async_stop_all_keep_alives()
     return unload_ok

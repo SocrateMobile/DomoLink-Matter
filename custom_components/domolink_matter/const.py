@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "domolink_matter"
 NAME = "DomoLink Matter"
-VERSION = "2.0.1"
+VERSION = "2.1.0"
 
 PANEL_URL_PATH = "domolink-matter"
 PANEL_NAME = "domolink-matter-panel"
@@ -44,6 +44,8 @@ WS_OPEN_COMMISSIONING = f"{DOMAIN}/open_commissioning_window"
 WS_REMOVE_FABRIC = f"{DOMAIN}/remove_fabric"
 WS_CHECK_OTA = f"{DOMAIN}/check_ota"
 WS_UPDATE_OTA = f"{DOMAIN}/update_ota"
+WS_START_OTA_KEEP_ALIVE = f"{DOMAIN}/start_ota_keep_alive"
+WS_STOP_OTA_KEEP_ALIVE = f"{DOMAIN}/stop_ota_keep_alive"
 WS_SET_PRODUCT_IMAGE = f"{DOMAIN}/set_product_image"
 
 # Known Matter Vendor IDs (for Fabric / Controller & Manufacturer identification)

@@ -194,8 +194,13 @@ class MatterNodeSummary:
     identify_endpoint: int = 1
     endpoint_count: int = 1
     cluster_count: int = 0
+    update_entity_id: str | None = None
     ota_update_available: bool = False
     ota_target_version: str | None = None
+    ota_in_progress: bool = False
+    ota_progress_pct: float | None = None
+    ota_keep_alive_active: bool = False
+    ota_keep_alive_pings: int = 0
 
     # Health flags
     is_ghost_duplicate: bool = False

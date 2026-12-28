@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import asyncio
 import logging
 import re
 from typing import Any
@@ -107,6 +108,8 @@ class DomoLinkMatterCoordinator(DataUpdateCoordinator[MatterSnapshot]):
         self._prev_reboots: dict[int, int] = {}
         self._notified_low_battery: set[int] = set()
         self._ota_cache: dict[int, dict[str, Any]] = {}
+        self._ota_keep_alive_tasks: dict[int, asyncio.Task[Any]] = {}
+        self._ota_keep_alive_pings: dict[int, int] = {}
 
         super().__init__(
             hass,
@@ -180,6 +183,19 @@ class DomoLinkMatterCoordinator(DataUpdateCoordinator[MatterSnapshot]):
                         safe_attrs["hvac_mode"] = raw_state
                     if dom == "cover" and attrs.get("current_position") is not None:
                         safe_attrs["current_position"] = attrs["current_position"]
+                    if dom == "update":
+                        safe_attrs["installed_version"] = attrs.get("installed_version")
+                        safe_attrs["latest_version"] = attrs.get("latest_version")
+                        raw_prog = attrs.get("in_progress", False)
+                        safe_attrs["in_progress"] = bool(raw_prog)
+                        raw_pct = attrs.get("update_percentage")
+                        if raw_pct is None and isinstance(raw_prog, (int, float)) and not isinstance(raw_prog, bool):
+                            raw_pct = raw_prog
+                        if raw_pct is not None:
+                            try:
+                                safe_attrs["update_percentage"] = round(float(raw_pct), 1)
+                            except (TypeError, ValueError):
+                                pass
 
                     entities_by_dev.setdefault(str(ent.device_id), []).append(
                         MatterEntityInfo(
@@ -377,11 +393,26 @@ class DomoLinkMatterCoordinator(DataUpdateCoordinator[MatterSnapshot]):
             node.image_url = img_url
             node.image_source = img_src  # type: ignore[assignment]
 
-            # Attach cached OTA state if previously checked
+            # Attach native HA update.* entity status & cached Matter Server OTA state
+            upd_ent = next((e for e in node.entities if e.domain == "update"), None)
+            if upd_ent is not None:
+                node.update_entity_id = upd_ent.entity_id
+                node.ota_in_progress = bool(upd_ent.attributes.get("in_progress", False))
+                node.ota_progress_pct = upd_ent.attributes.get("update_percentage")
+                if upd_ent.state == "on":
+                    node.ota_update_available = True
+                    latest = upd_ent.attributes.get("latest_version")
+                    if latest:
+                        node.ota_target_version = str(latest)
+
             ota = self._ota_cache.get(nid)
             if ota and ota.get("software_version_string"):
                 node.ota_update_available = True
                 node.ota_target_version = str(ota["software_version_string"])
+
+            ka_task = self._ota_keep_alive_tasks.get(nid)
+            node.ota_keep_alive_active = ka_task is not None and not ka_task.done()
+            node.ota_keep_alive_pings = self._ota_keep_alive_pings.get(nid, 0)
 
             self._record_rssi_history(node)
             nodes.append(node)
@@ -459,3 +490,99 @@ class DomoLinkMatterCoordinator(DataUpdateCoordinator[MatterSnapshot]):
             self._ota_cache[node_id] = ota_info
         else:
             self._ota_cache.pop(node_id, None)
+
+    async def async_start_ota_with_keep_alive(self, node_id: int) -> dict[str, Any]:
+        """Launch OTA firmware update on a Matter node and automatically engage Keep-Alive until completion."""
+        node = (
+            next((n for n in self.data.nodes if n.node_id == node_id), None)
+            if self.data is not None
+            else None
+        )
+        if node is None:
+            raise MatterClientError(f"Nœud Matter #{node_id} introuvable")
+
+        # 1. Start Keep-Alive loop FIRST so sleepy/ICD Thread sensors stay awake
+        self._start_keep_alive_task(node_id)
+
+        # 2. If DomoLink KeepActive is installed, also trigger its OTA defibrillator in synergy
+        try:
+            ka_data = (self.hass.data or {}).get("domolink_keep_active")
+            ota_mgr = ka_data.get("ota_manager") if isinstance(ka_data, dict) else None
+            if ota_mgr is not None and hasattr(ota_mgr, "async_start_ota"):
+                target_ent = (
+                    node.primary_control_entity_id
+                    or (node.entities[0].entity_id if node.entities else None)
+                    or node.update_entity_id
+                )
+                if target_ent:
+                    await ota_mgr.async_start_ota(
+                        target_ent,
+                        duration_minutes=30,
+                        ping_interval=10,
+                        ping_method="matter_ping",
+                        auto_triggered=True,
+                    )
+        except Exception as err:
+            _LOGGER.debug("KeepActive synergy skipped for node #%s: %s", node_id, err)
+
+        # 3. Trigger actual firmware update (prefer native HA update.install, fallback to Matter Server WS)
+        started_via = "matter_server"
+        if node.update_entity_id and hasattr(self.hass, "services") and self.hass.services.has_service("update", "install"):
+            await self.hass.services.async_call(
+                "update",
+                "install",
+                {"entity_id": node.update_entity_id},
+                blocking=False,
+            )
+            started_via = "ha_update"
+        else:
+            target_ver = node.ota_target_version
+            if not target_ver:
+                checked = await self.client.async_check_node_update(node_id)
+                if checked:
+                    self.set_ota_result(node_id, checked)
+                    target_ver = checked.get("software_version") or checked.get("software_version_string")
+            if not target_ver:
+                self.async_stop_ota_keep_alive(node_id)
+                raise MatterClientError("Aucune version firmware cible disponible pour ce nœud.")
+            await self.client.async_update_node(node_id, target_ver)
+
+        await self.async_request_refresh()
+        return {"ok": True, "started_via": started_via, "keep_alive": True}
+
+    def _start_keep_alive_task(self, node_id: int) -> None:
+        """Start a background ping loop to keep a Matter/Thread node awake during OTA."""
+        self.async_stop_ota_keep_alive(node_id)
+        self._ota_keep_alive_pings[node_id] = 0
+
+        async def _loop() -> None:
+            max_cycles = 150  # 150 * 12s = 30 min max safety bound
+            try:
+                for cycle in range(max_cycles):
+                    try:
+                        await self.client.async_ping_node(node_id, attempts=1)
+                        self._ota_keep_alive_pings[node_id] = self._ota_keep_alive_pings.get(node_id, 0) + 1
+                    except Exception as err:
+                        _LOGGER.debug("OTA Keep-Alive ping #%s error on node %s: %s", cycle + 1, node_id, err)
+                    await asyncio.sleep(12.0)
+                    # Auto-stop once OTA finished (after at least 2 cycles so HA state has settled)
+                    if cycle >= 2 and self.data is not None:
+                        cur = next((n for n in self.data.nodes if n.node_id == node_id), None)
+                        if cur is not None and not cur.ota_in_progress and not cur.ota_update_available:
+                            _LOGGER.info("OTA terminée sur le nœud #%s — arrêt automatique du Keep-Alive.", node_id)
+                            break
+            except asyncio.CancelledError:
+                pass
+            finally:
+                self._ota_keep_alive_tasks.pop(node_id, None)
+
+        self._ota_keep_alive_tasks[node_id] = self.hass.async_create_task(_loop())
+
+    def async_stop_ota_keep_alive(self, node_id: int) -> None:
+        task = self._ota_keep_alive_tasks.pop(node_id, None)
+        if task is not None and not task.done():
+            task.cancel()
+
+    def async_stop_all_keep_alives(self) -> None:
+        for nid in list(self._ota_keep_alive_tasks.keys()):
+            self.async_stop_ota_keep_alive(nid)

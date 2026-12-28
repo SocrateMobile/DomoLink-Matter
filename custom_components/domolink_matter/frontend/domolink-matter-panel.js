@@ -302,13 +302,21 @@ class DomoLinkMatterPanel extends HTMLElement {
         );
       } else if (action === "install_ota") {
         const ver = extra.softwareVersion;
-        const ok = window.confirm(`Lancer la mise à jour OTA (${ver}) sur le nœud #${nodeId} ?`);
+        const ok = window.confirm(
+          `Lancer la mise à jour firmware${ver ? ` (${ver})` : ""} sur #${nodeId} avec Keep-Alive automatique ?`
+        );
         if (!ok) return;
-        await this._ws("domolink_matter/update_ota", {
+        await this._ws("domolink_matter/start_ota_keep_alive", {
           node_id: Number(nodeId),
-          software_version: ver,
         });
-        this._showToast(`Mise à jour OTA lancée sur #${nodeId} !`);
+        await this._fetchDashboard(true);
+        this._showToast(`🔥 MAJ firmware + Keep-Alive lancés sur #${nodeId} !`);
+      } else if (action === "stop_keep_alive") {
+        await this._ws("domolink_matter/stop_ota_keep_alive", {
+          node_id: Number(nodeId),
+        });
+        await this._fetchDashboard(true);
+        this._showToast(`Keep-Alive OTA arrêté sur #${nodeId}.`);
       }
     } catch (err) {
       this._showToast(`Échec (${action}) : ${err.message || err}`, true);
@@ -601,6 +609,13 @@ class DomoLinkMatterPanel extends HTMLElement {
             </div>
           </div>
           <div class="node-head-right">
+            ${
+              n.ota_in_progress || n.ota_keep_alive_active
+                ? `<button class="badge-maj-running" data-action="stop_keep_alive" data-node="${n.node_id}" title="Mise à jour en cours avec Keep-Alive actif — cliquer pour arrêter le Keep-Alive">⚡ MAJ${n.ota_progress_pct != null ? ` ${n.ota_progress_pct}%` : ""} · KA (${n.ota_keep_alive_pings || 0})</button>`
+                : n.ota_update_available
+                ? `<button class="badge-maj-fire" data-action="install_ota" data-node="${n.node_id}" data-ver="${this._esc(n.ota_target_version || "")}" title="Mise à jour firmware ${this._esc(n.ota_target_version || "")} disponible — cliquer pour lancer avec Keep-Alive">🔥 MAJ${n.ota_target_version ? ` ${this._esc(n.ota_target_version)}` : ""}</button>`
+                : ""
+            }
             ${this._renderDeviceSwitch(n)}
             ${statusBadge}
           </div>
@@ -650,7 +665,7 @@ class DomoLinkMatterPanel extends HTMLElement {
           }
           ${n.is_icd ? `<span class="badge">💤 ICD ${Math.round((n.icd_idle_seconds || 1800) / 60)}m</span>` : ""}
           <span class="badge ${n.commissioned_fabrics >= 3 && n.is_battery_powered ? "badge-warn" : ""}">🔑 ${n.commissioned_fabrics} fabric${n.commissioned_fabrics > 1 ? "s" : ""}</span>
-          ${n.ota_update_available ? `<span class="badge badge-warn">⬆️ OTA ${this._esc(n.ota_target_version || "")}</span>` : ""}
+          ${n.ota_update_available && !n.ota_in_progress ? `<span class="badge-maj-fire" style="cursor:pointer" data-action="install_ota" data-node="${n.node_id}" data-ver="${this._esc(n.ota_target_version || "")}">🔥 MAJ ${this._esc(n.ota_target_version || "")}</span>` : ""}
         </div>
 
         <div class="node-meta">
@@ -835,6 +850,16 @@ class DomoLinkMatterPanel extends HTMLElement {
             <g class="topo-switch" data-topo-toggle="${n.node_id}" transform="translate(${cardW - 48}, 12)" style="cursor:pointer">
               <rect width="38" height="20" rx="10" fill="${on ? "#22c55e" : "#334155"}" stroke="${on ? "#4ade80" : "#475569"}" stroke-width="1"/>
               <circle cx="${on ? 28 : 10}" cy="10" r="7" fill="#ffffff"/>
+            </g>
+          `;
+        }
+        if (n.ota_update_available || n.ota_in_progress || n.ota_keep_alive_active) {
+          const running = Boolean(n.ota_in_progress || n.ota_keep_alive_active);
+          const majY = canSwitch ? 36 : 12;
+          innerSvg += `
+            <g class="${running ? "topo-maj-run" : "topo-maj-fire"}" data-topo-ota="${n.node_id}" data-ver="${this._esc(n.ota_target_version || "")}" transform="translate(${cardW - 60}, ${majY})" style="cursor:pointer">
+              <rect width="50" height="19" rx="9.5" fill="${running ? "#ea580c" : "#dc2626"}" stroke="${running ? "#fb923c" : "#f87171"}" stroke-width="1.3"/>
+              <text x="25" y="13" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="800">${running ? "⚡ KA" : "🔥 MAJ"}</text>
             </g>
           `;
         }
@@ -1291,6 +1316,38 @@ class DomoLinkMatterPanel extends HTMLElement {
         .badge-offline { background:rgba(100,116,139,.25); color:#94a3b8; }
         .badge-thread { background:rgba(56,189,248,.16); color:#38bdf8; }
         .badge-wifi { background:rgba(167,139,250,.18); color:#c4b5fd; }
+        @keyframes fireHalo {
+          0%, 100% { box-shadow: 0 0 6px rgba(239,68,68,.75), 0 0 14px rgba(249,115,22,.55), 0 0 22px rgba(251,191,36,.3); transform: scale(1); }
+          50% { box-shadow: 0 0 10px rgba(239,68,68,1), 0 0 22px rgba(249,115,22,.85), 0 0 32px rgba(251,191,36,.55); transform: scale(1.04); }
+        }
+        @keyframes svgFirePulse {
+          0%, 100% { filter: drop-shadow(0 0 4px #ef4444) drop-shadow(0 0 8px #f97316); }
+          50% { filter: drop-shadow(0 0 8px #ef4444) drop-shadow(0 0 14px #fbbf24); }
+        }
+        .badge-maj-fire {
+          background: linear-gradient(135deg, #dc2626, #ea580c);
+          color: #ffffff;
+          border: 1px solid #fca5a5;
+          padding: 4px 10px;
+          border-radius: 999px;
+          font-size: 11px;
+          font-weight: 800;
+          letter-spacing: .04em;
+          cursor: pointer;
+          animation: fireHalo 1.6s ease-in-out infinite;
+        }
+        .badge-maj-running {
+          background: linear-gradient(135deg, #ea580c, #f59e0b);
+          color: #ffffff;
+          border: 1px solid #fde68a;
+          padding: 4px 10px;
+          border-radius: 999px;
+          font-size: 11px;
+          font-weight: 800;
+          cursor: pointer;
+          animation: fireHalo 1.1s ease-in-out infinite;
+        }
+        .topo-maj-fire, .topo-maj-run { animation: svgFirePulse 1.5s ease-in-out infinite; }
         .node-meta { font-size:11.5px; color:#94a3b8; display:flex; flex-direction:column; gap:3px; }
         .node-actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:4px; }
         .switch-wrap { position:relative; display:inline-block; width:40px; height:22px; cursor:pointer; }
@@ -1476,6 +1533,13 @@ class DomoLinkMatterPanel extends HTMLElement {
         const nid = Number(el.dataset.topoToggle);
         const node = ((this._data && this._data.nodes) || []).find((x) => x.node_id === nid);
         this._toggleNode(node);
+      });
+    });
+    root.querySelectorAll("[data-topo-ota]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const nid = Number(el.dataset.topoOta);
+        this._handleAction("install_ota", nid, { softwareVersion: el.dataset.ver });
       });
     });
     root.querySelectorAll("[data-topo-open]").forEach((el) => {
