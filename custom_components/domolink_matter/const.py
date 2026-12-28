@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "domolink_matter"
 NAME = "DomoLink Matter"
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 
 PANEL_URL_PATH = "domolink-matter"
 PANEL_NAME = "domolink-matter-panel"

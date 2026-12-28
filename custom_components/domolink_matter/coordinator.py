@@ -72,6 +72,8 @@ def _format_entity_state(domain: str, state: str, unit: str | None, device_class
         return {"locked": "Verrouillé", "unlocked": "Déverrouillé", "jammed": "Bloqué"}.get(low, state)
     if domain == "cover":
         return {"open": "Ouvert", "closed": "Fermé", "opening": "Ouverture", "closing": "Fermeture"}.get(low, state)
+    if domain == "update":
+        return "MAJ disponible" if low == "on" else "À jour"
     if domain == "binary_sensor":
         if device_class in ("door", "window", "opening", "garage_door"):
             return "Ouvert" if low == "on" else "Fermé"
@@ -279,16 +281,81 @@ class DomoLinkMatterCoordinator(DataUpdateCoordinator[MatterSnapshot]):
         if rssi is None and lqi is None:
             return
         hist = self._rssi_history.setdefault(node.node_id, [])
-        hist.append(
-            {
-                "ts": datetime.now(timezone.utc).strftime("%H:%M"),
-                "rssi": rssi,
-                "lqi": lqi,
-            }
-        )
+        ts = datetime.now(timezone.utc).strftime("%H:%M")
+        pt = {"ts": ts, "rssi": rssi, "lqi": lqi}
+        if hist and hist[-1].get("ts") == ts:
+            hist[-1] = pt
+        else:
+            hist.append(pt)
         if len(hist) > _HISTORY_MAX_POINTS:
             del hist[:-_HISTORY_MAX_POINTS]
         node.rssi_history = list(hist)
+
+    def sync_live_ha_states(self) -> None:
+        """Overlay real-time hass.states onto cached snapshot nodes (prevents stale switch/entity snap-back)."""
+        if self.data is None or not hasattr(self.hass, "states") or self.hass.states is None:
+            return
+        for node in self.data.nodes:
+            for ent in node.entities:
+                st_obj = self.hass.states.get(ent.entity_id)
+                if st_obj is None:
+                    continue
+                raw_state = str(st_obj.state)
+                attrs = dict(st_obj.attributes) if st_obj.attributes else {}
+                unit = attrs.get("unit_of_measurement") or ent.unit
+                dev_class = attrs.get("device_class") or ent.device_class
+                ent.state = raw_state
+                ent.friendly_value = _format_entity_state(ent.domain, raw_state, unit, dev_class)
+                if ent.domain in ("switch", "light", "fan"):
+                    ent.is_on = raw_state == "on"
+                elif ent.domain == "lock":
+                    ent.is_on = raw_state == "locked"
+                elif ent.domain == "cover":
+                    ent.is_on = raw_state == "open"
+                if ent.domain == "light" and attrs.get("brightness") is not None:
+                    try:
+                        ent.attributes["brightness_pct"] = round(int(attrs["brightness"]) * 100 / 255)
+                    except (TypeError, ValueError):
+                        pass
+                elif ent.domain == "climate":
+                    for k in ("temperature", "current_temperature", "min_temp", "max_temp", "hvac_modes"):
+                        if k in attrs:
+                            ent.attributes[k] = attrs[k]
+                    ent.attributes["hvac_mode"] = raw_state
+                elif ent.domain == "cover" and attrs.get("current_position") is not None:
+                    ent.attributes["current_position"] = attrs["current_position"]
+                elif ent.domain == "update":
+                    raw_prog = attrs.get("in_progress", False)
+                    ent.attributes["in_progress"] = bool(raw_prog)
+                    ent.attributes["latest_version"] = attrs.get("latest_version")
+                    ent.attributes["installed_version"] = attrs.get("installed_version")
+                    raw_pct = attrs.get("update_percentage")
+                    if raw_pct is None and isinstance(raw_prog, (int, float)) and not isinstance(raw_prog, bool):
+                        raw_pct = raw_prog
+                    if raw_pct is not None:
+                        try:
+                            ent.attributes["update_percentage"] = round(float(raw_pct), 1)
+                        except (TypeError, ValueError):
+                            pass
+                    node.ota_in_progress = bool(raw_prog)
+                    node.ota_progress_pct = ent.attributes.get("update_percentage")
+                    if raw_state == "on":
+                        node.ota_update_available = True
+                        if attrs.get("latest_version"):
+                            node.ota_target_version = str(attrs["latest_version"])
+                    elif raw_state == "off" and node.node_id not in self._ota_cache:
+                        node.ota_update_available = False
+
+                if node.primary_control_entity_id == ent.entity_id and ent.is_on is not None:
+                    node.is_on = ent.is_on
+                    if ent.domain in ("switch", "light", "fan"):
+                        node.primary_state_label = "Allumé" if ent.is_on else "Éteint"
+                    else:
+                        node.primary_state_label = ent.friendly_value
+
+            ka_task = self._ota_keep_alive_tasks.get(node.node_id)
+            node.ota_keep_alive_active = ka_task is not None and not ka_task.done()
+            node.ota_keep_alive_pings = self._ota_keep_alive_pings.get(node.node_id, 0)
 
     async def _async_dispatch_alerts(self, nodes: list[MatterNodeSummary]) -> None:
         """Fire HA events and optional notify.* messages on state regressions."""

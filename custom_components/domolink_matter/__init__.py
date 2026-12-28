@@ -1,6 +1,7 @@
 """DomoLink Matter v2.0 integration setup, sidebar panel, and WebSocket API."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any
@@ -126,6 +127,7 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
         if coord is None or coord.data is None:
             connection.send_error(msg["id"], "not_found", "DomoLink Matter not ready")
             return
+        coord.sync_live_ha_states()
         payload = coord.data.to_dashboard_dict()
         payload["version"] = VERSION
         payload["entry_id"] = coord.entry.entry_id
@@ -148,6 +150,7 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
         if coord is None:
             connection.send_error(msg["id"], "not_found", "No configured DomoLink Matter entry")
             return
+        coord.sync_live_ha_states()
         details = coord.get_node_details(int(msg["node_id"]))
         if details is None:
             connection.send_error(msg["id"], "not_found", f"Node {msg['node_id']} not found")
@@ -200,7 +203,14 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
             await hass.services.async_call(domain, service, data, blocking=True)
             coord = _get_coordinator(hass, msg.get("entry_id"))
             if coord is not None:
-                await coord.async_request_refresh()
+                await asyncio.sleep(0.45)
+                coord.sync_live_ha_states()
+
+                async def _delayed_refresh() -> None:
+                    await asyncio.sleep(2.0)
+                    await coord.async_request_refresh()
+
+                hass.async_create_task(_delayed_refresh())
         except Exception as err:
             connection.send_error(msg["id"], "service_error", str(err))
             return
@@ -231,6 +241,7 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
                 int(msg.get("endpoint_id", 1)),
                 str(msg.get("action", "Toggle")),
             )
+            await asyncio.sleep(0.6)
             await coord.async_request_refresh()
         except MatterClientError as err:
             connection.send_error(msg["id"], "matter_error", str(err))

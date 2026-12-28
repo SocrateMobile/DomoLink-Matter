@@ -62,7 +62,62 @@ class DomoLinkMatterPanel extends HTMLElement {
     if (first) {
       this._fetchDashboard();
       this._pollTimer = setInterval(() => this._fetchDashboard(true), 25000);
+    } else if (this._data && this._data.nodes && hass && hass.states) {
+      if (this._syncFromHassStates(hass.states)) {
+        this._render();
+      }
     }
+  }
+
+  _fmtLiveState(domain, raw, unit, devClass) {
+    const low = String(raw || "").toLowerCase();
+    if (low === "unavailable" || low === "unknown") return "Indisponible";
+    if (domain === "switch" || domain === "light" || domain === "fan") return low === "on" ? "Allumé" : "Éteint";
+    if (domain === "lock") return ({ locked: "Verrouillé", unlocked: "Déverrouillé", jammed: "Bloqué" }[low] || raw);
+    if (domain === "cover") return ({ open: "Ouvert", closed: "Fermé", opening: "Ouverture", closing: "Fermeture" }[low] || raw);
+    if (domain === "update") return low === "on" ? "MAJ disponible" : "À jour";
+    if (domain === "binary_sensor") {
+      if (["door", "window", "opening", "garage_door"].includes(devClass)) return low === "on" ? "Ouvert" : "Fermé";
+      if (["motion", "occupancy", "presence"].includes(devClass)) return low === "on" ? "Présence" : "RAS";
+      return low === "on" ? "Actif" : "Inactif";
+    }
+    return unit ? `${raw} ${unit}` : raw;
+  }
+
+  _syncFromHassStates(states) {
+    let changed = false;
+    for (const node of this._data.nodes || []) {
+      for (const ent of node.entities || []) {
+        const st = states[ent.entity_id];
+        if (!st) continue;
+        const raw = String(st.state);
+        if (ent.state !== raw) {
+          ent.state = raw;
+          ent.friendly_value = this._fmtLiveState(
+            ent.domain,
+            raw,
+            (st.attributes && st.attributes.unit_of_measurement) || ent.unit,
+            (st.attributes && st.attributes.device_class) || ent.device_class
+          );
+          if (ent.domain === "switch" || ent.domain === "light" || ent.domain === "fan") ent.is_on = raw === "on";
+          else if (ent.domain === "lock") ent.is_on = raw === "locked";
+          else if (ent.domain === "cover") ent.is_on = raw === "open";
+          if (node.primary_control_entity_id === ent.entity_id && ent.is_on != null) {
+            node.is_on = ent.is_on;
+            node.primary_state_label = ent.friendly_value;
+          }
+          if (ent.domain === "update") {
+            node.ota_update_available = raw === "on";
+            if (st.attributes) {
+              node.ota_in_progress = Boolean(st.attributes.in_progress);
+              if (st.attributes.latest_version) node.ota_target_version = String(st.attributes.latest_version);
+            }
+          }
+          changed = true;
+        }
+      }
+    }
+    return changed;
   }
 
   disconnectedCallback() {
@@ -185,12 +240,25 @@ class DomoLinkMatterPanel extends HTMLElement {
 
   async _toggleNode(node) {
     if (!node) return;
+    const prevOn = node.is_on;
+    const nextOn = !Boolean(prevOn);
+    node.is_on = nextOn;
+    node.primary_state_label = nextOn ? "Allumé" : "Éteint";
+    for (const ent of node.entities || []) {
+      if (ent.entity_id === node.primary_control_entity_id) {
+        ent.is_on = nextOn;
+        ent.state = nextOn ? "on" : "off";
+        ent.friendly_value = this._fmtLiveState(ent.domain, ent.state, ent.unit, ent.device_class);
+      }
+    }
+    this._render();
+
     try {
       if (node.primary_control_entity_id) {
         const dom = node.primary_control_domain || node.primary_control_entity_id.split(".")[0];
-        let service = "toggle";
-        if (dom === "lock") service = node.is_on ? "unlock" : "lock";
-        else if (dom === "cover") service = node.is_on ? "close_cover" : "open_cover";
+        let service = nextOn ? "turn_on" : "turn_off";
+        if (dom === "lock") service = prevOn ? "unlock" : "lock";
+        else if (dom === "cover") service = prevOn ? "close_cover" : "open_cover";
         else if (dom === "button") service = "press";
         await this._ws("domolink_matter/call_entity_action", {
           entity_id: node.primary_control_entity_id,
@@ -200,12 +268,14 @@ class DomoLinkMatterPanel extends HTMLElement {
         await this._ws("domolink_matter/set_node_on_off", {
           node_id: node.node_id,
           endpoint_id: node.on_off_endpoint || 1,
-          action: "Toggle",
+          action: nextOn ? "On" : "Off",
         });
       }
       this._showToast(`Commande envoyée à ${node.name}`);
-      await this._fetchDashboard(true);
+      setTimeout(() => this._fetchDashboard(true), 1800);
     } catch (err) {
+      node.is_on = prevOn;
+      this._render();
       this._showToast(`Échec commande : ${err.message || err}`, true);
     }
   }
@@ -218,7 +288,7 @@ class DomoLinkMatterPanel extends HTMLElement {
         service_data: serviceData,
       });
       this._showToast(`Action exécutée (${service})`);
-      await this._fetchDashboard(true);
+      setTimeout(() => this._fetchDashboard(true), 1800);
     } catch (err) {
       this._showToast(`Erreur action : ${err.message || err}`, true);
     }
