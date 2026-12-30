@@ -662,7 +662,7 @@ class DomoLinkMatterPanel extends HTMLElement {
     const climateEnt = entities.find((e) => e.domain === "climate" && e.attributes && e.attributes.temperature != null);
 
     return `
-      <div class="node-card status-${this._esc(n.health_status)}">
+      <div class="node-card status-${this._esc(n.health_status)} ${n.available && !n.is_ghost_duplicate ? "is-online" : ""}">
         <div class="node-head">
           <div class="node-head-left">
             <img class="node-thumb" src="${this._esc(n.image_url || "")}" alt="" data-open-modal="${n.node_id}" data-modal-tab="expert" title="Cliquer pour personnaliser l'image" />
@@ -890,8 +890,10 @@ class DomoLinkMatterPanel extends HTMLElement {
         const titleTxt = `#${n.node_id} ${n.name}`.slice(0, maxTitleChars);
 
         let curLineY = 23;
+        const cardStroke = n.is_ghost_duplicate ? "#ef4444" : n.available ? "#22c55e" : "#475569";
+        const cardFilter = n.available && !n.is_ghost_duplicate ? 'filter="drop-shadow(0 0 6px rgba(34,197,94,0.45))"' : "";
         let innerSvg = `
-          <rect width="${cardW}" height="${cardH}" rx="12" fill="#0f172a" stroke="${stroke}" stroke-width="${n.is_ghost_duplicate ? 2.5 : 1.6}" />
+          <rect width="${cardW}" height="${cardH}" rx="12" fill="#0f172a" stroke="${cardStroke}" stroke-width="${n.is_ghost_duplicate ? 2.5 : n.available ? 1.8 : 1.5}" ${cardFilter} />
           ${this._topoShowImages ? `<image href="${this._esc(n.image_url || "")}" x="10" y="10" width="34" height="34" clip-path="url(#${clipId})" preserveAspectRatio="xMidYMid slice"/>` : ""}
           <text x="${imgOffset}" y="${curLineY}" fill="#f1f5f9" font-size="11.5" font-weight="700">${this._esc(titleTxt)}</text>
         `;
@@ -1358,10 +1360,10 @@ class DomoLinkMatterPanel extends HTMLElement {
         .pill { background:#111a2e; color:#94a3b8; border:1px solid #1e293b; padding:5px 11px; border-radius:999px; cursor:pointer; font-size:12px; font-weight:600; }
         .pill.active { background:#0284c7; color:#fff; border-color:#38bdf8; }
         .nodes-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(370px,1fr)); gap:14px; }
-        .node-card { background:#111a2e; border:1px solid #1e293b; border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:10px; }
-        .node-card.status-critical { border-color:#ef4444; }
-        .node-card.status-warning { border-color:#f59e0b; }
-        .node-card.status-offline { border-color:#475569; opacity:.92; }
+        .node-card { background:#111a2e; border:1px solid #1e293b; border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:10px; transition: border-color .2s, box-shadow .2s; }
+        .node-card.is-online { border-color:#22c55e; box-shadow: 0 0 12px rgba(34,197,94,.28), 0 0 24px rgba(52,211,153,.14); }
+        .node-card.status-critical { border-color:#ef4444; box-shadow: 0 0 12px rgba(239,68,68,.32); }
+        .node-card.status-offline { border-color:#475569; opacity:.92; box-shadow:none; }
         .node-head { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
         .node-head-left { display:flex; gap:10px; align-items:flex-start; min-width:0; }
         .node-head-right { display:flex; flex-direction:column; align-items:flex-end; gap:6px; flex-shrink:0; }
