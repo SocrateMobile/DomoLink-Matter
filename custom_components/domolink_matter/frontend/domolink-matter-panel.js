@@ -226,6 +226,26 @@ class DomoLinkMatterPanel extends HTMLElement {
     return "#ef4444";
   }
 
+  _rssiStrength(rssi) {
+    if (rssi == null || Number.isNaN(Number(rssi))) return 0.55;
+    const v = Number(rssi);
+    return Math.max(0.08, Math.min(1, (v + 95) / 50));
+  }
+
+  _onlineHaloInlineStyle(n) {
+    if (!n.available || n.is_ghost_duplicate) return "";
+    const rssi = n.thread ? n.thread.rssi_avg_dbm : n.wifi_rssi_dbm;
+    const q = this._rssiStrength(rssi);
+    const b1 = (4 + q * 18).toFixed(1);
+    const s1 = (q * 4).toFixed(1);
+    const b2 = (8 + q * 34).toFixed(1);
+    const s2 = (q * 8).toFixed(1);
+    const a1 = (0.16 + q * 0.44).toFixed(2);
+    const a2 = (0.07 + q * 0.26).toFixed(2);
+    const bw = (1.1 + q * 1.2).toFixed(2);
+    return `border-width:${bw}px;box-shadow:0 0 ${b1}px ${s1}px rgba(34,197,94,${a1}), 0 0 ${b2}px ${s2}px rgba(52,211,153,${a2});`;
+  }
+
   _scoreColor(score) {
     if (score >= 85) return "#22c55e";
     if (score >= 65) return "#f59e0b";
@@ -661,8 +681,9 @@ class DomoLinkMatterPanel extends HTMLElement {
     const lightEnt = entities.find((e) => e.domain === "light" && e.attributes && e.attributes.brightness_pct != null);
     const climateEnt = entities.find((e) => e.domain === "climate" && e.attributes && e.attributes.temperature != null);
 
+    const haloStyle = this._onlineHaloInlineStyle(n);
     return `
-      <div class="node-card status-${this._esc(n.health_status)} ${n.is_ghost_duplicate ? "is-ghost" : n.available ? "is-online" : ""}">
+      <div class="node-card status-${this._esc(n.health_status)} ${n.is_ghost_duplicate ? "is-ghost" : n.available ? "is-online" : ""}" style="${haloStyle}">
         <div class="node-head">
           <div class="node-head-left">
             <img class="node-thumb" src="${this._esc(n.image_url || "")}" alt="" data-open-modal="${n.node_id}" data-modal-tab="expert" title="Cliquer pour personnaliser l'image" />
@@ -891,9 +912,13 @@ class DomoLinkMatterPanel extends HTMLElement {
 
         let curLineY = 23;
         const cardStroke = n.is_ghost_duplicate ? "#ef4444" : n.available ? "#22c55e" : "#475569";
-        const cardFilter = n.available && !n.is_ghost_duplicate ? 'filter="drop-shadow(0 0 6px rgba(34,197,94,0.45))"' : "";
+        const q = this._rssiStrength(rssi);
+        const svgBlur = (2 + q * 10).toFixed(1);
+        const svgAlpha = (0.18 + q * 0.55).toFixed(2);
+        const svgSw = n.is_ghost_duplicate ? 2.5 : n.available ? (1.2 + q * 1.3).toFixed(2) : 1.4;
+        const cardFilter = n.available && !n.is_ghost_duplicate ? `filter="drop-shadow(0 0 ${svgBlur}px rgba(34,197,94,${svgAlpha}))"` : "";
         let innerSvg = `
-          <rect width="${cardW}" height="${cardH}" rx="12" fill="#0f172a" stroke="${cardStroke}" stroke-width="${n.is_ghost_duplicate ? 2.5 : n.available ? 1.8 : 1.5}" ${cardFilter} />
+          <rect width="${cardW}" height="${cardH}" rx="12" fill="#0f172a" stroke="${cardStroke}" stroke-width="${svgSw}" ${cardFilter} />
           ${this._topoShowImages ? `<image href="${this._esc(n.image_url || "")}" x="10" y="10" width="34" height="34" clip-path="url(#${clipId})" preserveAspectRatio="xMidYMid slice"/>` : ""}
           <text x="${imgOffset}" y="${curLineY}" fill="#f1f5f9" font-size="11.5" font-weight="700">${this._esc(titleTxt)}</text>
         `;
