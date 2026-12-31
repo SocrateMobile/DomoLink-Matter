@@ -662,7 +662,7 @@ class DomoLinkMatterPanel extends HTMLElement {
     const climateEnt = entities.find((e) => e.domain === "climate" && e.attributes && e.attributes.temperature != null);
 
     return `
-      <div class="node-card status-${this._esc(n.health_status)} ${n.available && !n.is_ghost_duplicate ? "is-online" : ""}">
+      <div class="node-card status-${this._esc(n.health_status)} ${n.is_ghost_duplicate ? "is-ghost" : n.available ? "is-online" : ""}">
         <div class="node-head">
           <div class="node-head-left">
             <img class="node-thumb" src="${this._esc(n.image_url || "")}" alt="" data-open-modal="${n.node_id}" data-modal-tab="expert" title="Cliquer pour personnaliser l'image" />
@@ -1361,9 +1361,9 @@ class DomoLinkMatterPanel extends HTMLElement {
         .pill.active { background:#0284c7; color:#fff; border-color:#38bdf8; }
         .nodes-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(370px,1fr)); gap:14px; }
         .node-card { background:#111a2e; border:1px solid #1e293b; border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:10px; transition: border-color .2s, box-shadow .2s; }
-        .node-card.is-online { border-color:#22c55e; box-shadow: 0 0 12px rgba(34,197,94,.28), 0 0 24px rgba(52,211,153,.14); }
-        .node-card.status-critical { border-color:#ef4444; box-shadow: 0 0 12px rgba(239,68,68,.32); }
         .node-card.status-offline { border-color:#475569; opacity:.92; box-shadow:none; }
+        .node-card.is-online { border-color:#22c55e; box-shadow: 0 0 12px rgba(34,197,94,.28), 0 0 24px rgba(52,211,153,.14); }
+        .node-card.is-ghost { border-color:#ef4444; box-shadow: 0 0 12px rgba(239,68,68,.36); }
         .node-head { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
         .node-head-left { display:flex; gap:10px; align-items:flex-start; min-width:0; }
         .node-head-right { display:flex; flex-direction:column; align-items:flex-end; gap:6px; flex-shrink:0; }
