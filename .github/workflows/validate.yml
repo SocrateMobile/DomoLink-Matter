@@ -31,7 +31,7 @@ jobs:
       - name: Run unit tests
         run: |
           pip install pytest pytest-asyncio aiohttp voluptuous
-          pytest tests/ -q
+          python3 -m pytest tests/ -q
 
   hassfest:
     name: Hassfest Validation
